@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stellar-agent-pay"
+version = "0.1.0"
+description = "Invoice, pay and verify XLM payments for AI agents on Stellar (testnet by default)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = ["stellar-sdk>=17,<18"]
+
+[project.scripts]
+stellar-agent-pay = "stellar_agent_pay.cli:main"
+
+[tool.setuptools]
+packages = ["stellar_agent_pay"]
