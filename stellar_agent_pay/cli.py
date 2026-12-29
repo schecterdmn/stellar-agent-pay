@@ -86,10 +86,12 @@ def cmd_pay(args) -> int:
     store = InvoiceStore(args.store)
     invoice = store.get(args.invoice)
     receipt = pay_invoice(invoice, secret_from_env())
+    # Receipt first: if the store update then fails, the tx hash is still
+    # durably logged and the invoice can be reconciled instead of re-paid.
+    append_receipt(args.receipts, receipt)
     invoice.status = "paid"
     invoice.tx_hash = receipt["tx_hash"]
     store.update(invoice)
-    append_receipt(args.receipts, receipt)
     _print(receipt)
     return 0
 
