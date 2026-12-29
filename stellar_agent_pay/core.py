@@ -50,6 +50,8 @@ def validate_amount(amount: str) -> Decimal:
         value = Decimal(str(amount))
     except InvalidOperation:
         raise ValidationError(f"invalid amount: {amount!r}") from None
+    if not value.is_finite():  # NaN comparisons raise; Infinity is not an amount
+        raise ValidationError(f"invalid amount: {amount!r}")
     if value <= 0:
         raise ValidationError("amount must be > 0")
     if value > MAX_AMOUNT:
@@ -146,6 +148,8 @@ def append_receipt(path: str | Path, receipt: dict) -> None:
 
 
 def get_server(network: str) -> Server:
+    if network not in HORIZON_URLS:
+        raise ValidationError(f"unknown network: {network!r}")
     return Server(HORIZON_URLS[network])
 
 
@@ -193,6 +197,13 @@ def pay_invoice(invoice: Invoice, secret: str, server=None,
     }
 
 
+def _safe_decimal(value) -> Decimal | None:
+    try:
+        return Decimal(str(value))
+    except InvalidOperation:
+        return None
+
+
 def verify_payment(invoice: Invoice, tx_hash: str, server=None) -> dict:
     """Re-check a tx on Horizon and match it against the invoice.
 
@@ -207,16 +218,28 @@ def verify_payment(invoice: Invoice, tx_hash: str, server=None) -> dict:
     ops = server.operations().for_transaction(tx_hash).call()
     records = ops.get("_embedded", {}).get("records", [])
     payments = [r for r in records if r.get("type") == "payment"]
+    # One single payment op must match payee + amount + asset together.
+    # Checking each field with any() across ops would let a composite tx
+    # (right payee in one op, right amount in another) fake a receipt.
+    def _op_matches(p: dict) -> bool:
+        try:
+            amount_ok = Decimal(str(p.get("amount", "0"))) == Decimal(invoice.amount_xlm)
+        except InvalidOperation:
+            amount_ok = False
+        return (p.get("to") == invoice.payee and amount_ok
+                and p.get("asset_type") == "native")
+
     checks = {
         "tx_successful": bool(tx.get("successful")),
         "memo_matches": tx.get("memo") == invoice.memo,
         "payment_found": len(payments) > 0,
         "payee_matches": any(p.get("to") == invoice.payee for p in payments),
         "amount_matches": any(
-            Decimal(str(p.get("amount", "0"))) == Decimal(invoice.amount_xlm)
+            _safe_decimal(p.get("amount")) == Decimal(invoice.amount_xlm)
             for p in payments
         ),
         "asset_is_native_xlm": any(p.get("asset_type") == "native" for p in payments),
+        "single_payment_matches_all": any(_op_matches(p) for p in payments),
     }
     return {
         "ok": all(checks.values()),
