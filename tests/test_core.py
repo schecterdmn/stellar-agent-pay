@@ -140,3 +140,35 @@ def test_receipt_is_json_serialisable():
     inv = Invoice.create(PAYEE, "0.1")
     receipt = pay_invoice(inv, PAYER.secret, server=FakeServer(inv))
     json.dumps(receipt)  # must not raise; receipts are logged as JSONL
+
+
+# ---------- audit 29 Dec 2026: composite-tx receipt forgery + NaN ----------
+
+def test_amount_rejects_non_finite():
+    for bad in ["NaN", "Infinity", "-Infinity"]:
+        with pytest.raises(ValidationError):
+            validate_amount(bad)
+
+
+class CompositeServer(FakeServer):
+    """Tx whose ops split the invoice fields across two payments:
+    op1 pays the right payee the wrong amount, op2 pays someone else
+    the right amount. No single op pays the invoice."""
+
+    def operations(self):
+        other = Keypair.random().public_key
+        return FakeBuilder({"_embedded": {"records": [
+            {"type": "payment", "to": self.invoice.payee,
+             "amount": "0.0000001", "asset_type": "native"},
+            {"type": "payment", "to": other,
+             "amount": self.invoice.amount_xlm, "asset_type": "native"},
+        ]}})
+
+
+def test_verify_rejects_composite_tx():
+    inv = Invoice.create(PAYEE, "1.5")
+    result = verify_payment(inv, "abc123", server=CompositeServer(inv))
+    assert result["checks"]["payee_matches"] is True
+    assert result["checks"]["amount_matches"] is True
+    assert result["checks"]["single_payment_matches_all"] is False
+    assert result["ok"] is False
